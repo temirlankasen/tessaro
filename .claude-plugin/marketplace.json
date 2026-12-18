@@ -1,0 +1,12 @@
+{
+  "name": "tessaro",
+  "description": "Tessaro pre-alpha agent adapters",
+  "owner": { "name": "Tessaro contributors" },
+  "plugins": [
+    {
+      "name": "tessaro",
+      "source": "./adapters/claude",
+      "description": "Explicit binding and coauthor delivery for Claude Code 2.1.306 or later"
+    }
+  ]
+}

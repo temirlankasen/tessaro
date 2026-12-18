@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/temirlankasen/tessaro/internal/localipc"
+)
+
+func TestMCPCodexBoundNoJoin(t *testing.T) {
+	calls := serveHook(t, func(r localipc.Request) (any, error) {
+		if r.Method == "hello" {
+			return map[string]string{"capability": "synthetic-bound-capability"}, nil
+		}
+		return map[string]string{"state": "waiting_inviter"}, nil
+	})
+	t.Setenv("CODEX_THREAD_ID", hookThread)
+	t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", "")
+	t.Setenv("CLAUDE_CODE_MESSAGING_TOKEN", "")
+	arguments, err := json.Marshal(map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"threadId":"` + hookThread + `"},"name":"peer_join","arguments":` + string(arguments) + "}}\n" +
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":{"threadId":"` + hookThread + `"},"name":"peer_list","arguments":{}}}` + "\n"
+	var stdout, stderr bytes.Buffer
+	code := runInput([]string{"mcp", "--current"}, strings.NewReader(input), &stdout, &stderr)
+	requests := calls()
+	if code != 0 || len(requests) != 3 || stderr.Len() != 0 {
+		t.Fatalf("current MCP code=%d request count=%d stderr=%s", code, len(requests), stderr.String())
+	}
+	for _, request := range requests {
+		if request.Session != hookThread || request.NativeThread != hookThread {
+			t.Fatal("MCP lost the inherited exact native thread")
+		}
+	}
+	if requests[0].Method != "hello" || requests[1].Method != "peers" || requests[1].InvitationText != "" || requests[1].Capability != "synthetic-bound-capability" || requests[2].Method != "bye" {
+		t.Fatal("MCP list bypassed the daemon capability handshake")
+	}
+	if !strings.Contains(stdout.String(), "Owner binding required") || strings.Contains(stdout.String()+stderr.String(), "owner pastes") || strings.Contains(stdout.String()+stderr.String(), "private-prose-marker") || strings.Contains(stdout.String()+stderr.String(), "#v=1") {
+		t.Fatal("native MCP reflected the invitation")
+	}
+}
+
+func TestMCPClaudeHostEpoch(t *testing.T) {
+	for _, mode := range []string{"same", "replaced", "missing", "foreign"} {
+		t.Run(mode, func(t *testing.T) { checkMCPCurrentClaudeEpoch(t, mode) })
+	}
+}
+
+func checkMCPCurrentClaudeEpoch(t *testing.T, mode string) {
+	t.Helper()
+	oldEpoch, newEpoch := strings.Repeat("b", 32), strings.Repeat("c", 32)
+	if mode == "same" {
+		newEpoch = oldEpoch
+	}
+	if mode == "missing" {
+		oldEpoch = ""
+	}
+	calls := serveHook(t, func(r localipc.Request) (any, error) {
+		switch r.Method {
+		case "adapter.current":
+			return map[string]string{"session": "chosen", "binding_epoch": oldEpoch}, nil
+		case "hello":
+			return map[string]string{"capability": "synthetic-new-capability", "binding_epoch": newEpoch}, nil
+		}
+		return map[string]string{"state": "released"}, nil
+	})
+	socket, nativeDone := currentNativeFixture(t)
+	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", socket)
+	t.Setenv("CLAUDE_CODE_MESSAGING_TOKEN", "synthetic-private-native-token")
+	// The real child must reuse existing epoch proof without a native user frame.
+	raw, err := os.ReadFile("../../internal/mcp/testdata/claude-2.1.306-initialize.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err = json.Compact(&compact, raw); err != nil {
+		t.Fatal(err)
+	}
+	input := compact.String() + "\n" + `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"peer_status","arguments":{}}}` + "\n"
+	args := []string{"mcp", "--current"}
+	if mode == "foreign" {
+		args = append(args, "--session", "foreign")
+	}
+	code, output, diagnostic := currentCommandProcess(t, args, input)
+	stdout, stderr := bytes.NewBufferString(output), bytes.NewBufferString(diagnostic)
+	assertCurrentNoNativeBytes(t, nativeDone)
+	requests := calls()
+	if mode == "same" {
+		if code != 0 || stderr.Len() != 0 || len(requests) != 4 || requests[0].Method != "adapter.current" || requests[2].Method != "status" || requests[2].Session != "chosen" || requests[2].Capability != "synthetic-new-capability" || requests[3].Method != "bye" {
+			t.Fatalf("verified incarnation could not initialize: code=%d requests=%d stderr=%s", code, len(requests), stderr.String())
+		}
+		var responses []rpcCurrentResponse
+		decoder := json.NewDecoder(stdout)
+		for range 3 {
+			var response rpcCurrentResponse
+			if err = decoder.Decode(&response); err != nil || response.Error != nil {
+				t.Fatalf("captured host initialize/tool failed: %v %+v", err, response)
+			}
+			responses = append(responses, response)
+		}
+		if !bytes.Contains(responses[1].Result, []byte(`"peer_join"`)) {
+			t.Fatal("Claude host MCP did not expose peer_join")
+		}
+		return
+	}
+	expectedRequests := 3
+	if mode == "missing" || mode == "foreign" {
+		expectedRequests = 1
+	}
+	refused := strings.Contains(stdout.String(), `"isError":true`) && strings.Contains(stdout.String(), "needs_rebind")
+	wrongRequests := len(requests) != expectedRequests || (mode == "replaced" && requests[2].Method != "bye")
+	if code != 0 || stderr.Len() != 0 || !refused || wrongRequests {
+		t.Fatalf("tool admitted a changed Claude incarnation: code=%d requests=%d stdout=%s stderr=%s", code, len(requests), stdout.String(), stderr.String())
+	}
+}
+
+type rpcCurrentResponse struct {
+	Error  json.RawMessage `json:"error"`
+	Result json.RawMessage `json:"result"`
+}
+
+func TestMCPCurrentBindingFailures(t *testing.T) {
+	for _, mode := range []string{"ambiguous", "foreign"} {
+		t.Run(mode, func(t *testing.T) {
+			calls := serveHook(t, func(localipc.Request) (any, error) {
+				return map[string]string{"state": "unexpected"}, nil
+			})
+			t.Setenv("CODEX_THREAD_ID", hookThread)
+			t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", "")
+			t.Setenv("CLAUDE_CODE_MESSAGING_TOKEN", "")
+			args := []string{"mcp", "--current"}
+			switch mode {
+			case "ambiguous":
+				t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", "/synthetic/native.sock")
+			case "foreign":
+				args = append(args, "--session", "foreign")
+			}
+			var stdout, stderr bytes.Buffer
+			code := runInput(args, strings.NewReader(""), &stdout, &stderr)
+			if code != 3 || stdout.Len() != 0 || len(calls()) != 0 || strings.Contains(stderr.String(), "synthetic-private-native-token") {
+				t.Fatalf("MCP binding failure escaped protocol boundary: code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+}

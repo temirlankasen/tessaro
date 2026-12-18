@@ -1,0 +1,19 @@
+{
+  "name": "tessaro",
+  "version": "0.3.0",
+  "description": "Explicit Tessaro binding and coauthor delivery for Claude Code 2.1.306 or later",
+  "license": "Apache-2.0",
+  "author": { "name": "Tessaro contributors" },
+  "userConfig": {
+    "tessaro_binary": {
+      "type": "string",
+      "title": "Tessaro executable",
+      "description": "Absolute path to the installed tessaro executable"
+    },
+    "tessaro_bound_session": {
+      "type": "string",
+      "title": "Bound Claude session",
+      "description": "Set by tessaro setup: the session bound before an upgrade, so its helper comes back by itself"
+    }
+  }
+}

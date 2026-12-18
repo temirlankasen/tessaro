@@ -1,0 +1,4 @@
+{
+  "name": "tessaro-local",
+  "plugins": [{"name": "tessaro", "source": {"source": "local", "path": "./plugin"}}]
+}

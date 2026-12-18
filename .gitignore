@@ -1,0 +1,33 @@
+# Hidden local configuration and state; public metadata is explicit.
+.*
+!/.gitignore
+!/.dockerignore
+!/.editorconfig
+!/.gitattributes
+!/.golangci.yml
+!/.goreleaser.yaml
+!/.github/
+!/.claude-plugin/
+
+# Private research inputs, historical reports, and collection tooling.
+/research/sources/
+/research/data/
+/research/docs/
+/research/reports/
+/research/scripts/
+
+# Publish only the explicitly reviewed laboratory summaries.
+/research/lab/*
+!/research/lab/qualify/
+
+# Local briefs, original summaries, run journals, and broker state.
+.run/
+
+# Local build and test outputs.
+/dist/
+/bin/
+/coverage/
+coverage.out
+coverage.txt
+coverage.html
+*.coverprofile

@@ -1,0 +1,34 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/temirlankasen/tessaro/internal/fault"
+	"github.com/temirlankasen/tessaro/internal/relayclient"
+)
+
+func revokedRouteDenial(err error) bool {
+	problem, ok := errors.AsType[*relayclient.Error](err)
+	return ok && (problem.Status == http.StatusForbidden || problem.Status == http.StatusGone)
+}
+
+func (d *Daemon) stopRevokedReceipt(ctx context.Context, id string, peer *peerState) error {
+	grants, err := d.db.ListGrants(ctx)
+	if err != nil {
+		return err
+	}
+	for _, g := range grants {
+		if !g.Revoked || !peer.hasIncoming(g.Hash) {
+			continue
+		}
+		if err = d.db.StopRevokedReceipt(ctx, id, g.GrantID, unixNow()); err != nil {
+			return err
+		}
+		peer.NotificationsUnavailable = true
+		delete(d.state.Pending, id)
+		return d.save()
+	}
+	return fault.New(fault.Conflict)
+}

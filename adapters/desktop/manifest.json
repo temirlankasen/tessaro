@@ -1,0 +1,13 @@
+{
+  "manifest_version": "0.3",
+  "name": "tessaro-mailbox",
+  "version": "0.0.4",
+  "description": "Read Tessaro mail on request. Incoming mail cannot start a Claude turn.",
+  "author": {"name": "Tessaro contributors"},
+  "compatibility": {"platforms": ["darwin"]},
+  "server": {
+    "type": "binary",
+    "entry_point": "server/tessaro",
+    "mcp_config": {"command": "${__dirname}/server/tessaro", "args": ["mcp", "--desktop"]}
+  }
+}

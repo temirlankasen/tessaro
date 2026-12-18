@@ -1,0 +1,6 @@
+{
+  "name": "tessaro",
+  "plugins": [
+    {"name": "tessaro", "source": {"source": "local", "path": "./adapters/codex/plugin"}}
+  ]
+}
