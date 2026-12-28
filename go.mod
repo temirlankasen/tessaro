@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	fiatjaf.com/nostr v0.0.0-20261215190139-4872f4e99036
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/dunglas/httpsfv v1.1.2
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/pelletier/go-toml/v2 v2.4.3
